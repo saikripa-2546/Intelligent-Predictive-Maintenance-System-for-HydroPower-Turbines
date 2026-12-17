@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hydropower Turbine Health Dashboard (Prototype)</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+ --bg:#f2f5f8;--card:#fff;--ink:#1c2733;--mute:#5d6b7a;--line:#d8e0e8;--head:#1f3a5f;--ok:#2e7d32;--warn:#e68a00;--bad:#c62828;--accent:#1f6fb2}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10161d;--card:#18212b;--ink:#e6edf3;--mute:#9fb0c0;--line:#2a3846;--head:#0b2545;--accent:#5aa9e6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 Calibri,Arial,sans-serif}
+header{background:var(--head);color:#fff;padding:12px 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}
+.badge{background:#fff3cd;color:#7a5200;border-radius:12px;padding:3px 10px;font-size:12px;font-weight:700}
+.ctl button{border:1px solid #ffffff66;background:#ffffff1a;color:#fff;border-radius:6px;padding:5px 10px;margin-left:4px;cursor:pointer;font:inherit}
+.ctl button.on{background:#fff;color:var(--head);font-weight:700}
+main{padding:14px 18px;display:grid;gap:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.k .l{color:var(--mute);font-size:12px}.k .v{font-size:24px;font-weight:700;margin-top:2px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.cap{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-bottom:4px}.cap b{color:var(--ink)}
+canvas{width:100%;height:110px;display:block}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+h2{font-size:14px;margin:0 0 6px}
+ul{margin:0;padding-left:18px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+.pill{border-radius:10px;padding:1px 8px;font-size:12px;font-weight:700;color:#fff}
+.btn{border:1px solid var(--accent);background:transparent;color:var(--accent);border-radius:6px;padding:2px 8px;cursor:pointer;font:inherit;font-size:12px}
+.note{color:var(--mute);font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Hydropower Turbine Health Dashboard</h1><div class="note" style="color:#c9d6e4">Unit: Turbine-1 (demo)</div></div>
+  <span class="badge">PROTOTYPE: SIMULATED DATA</span>
+  <div class="ctl" id="ctl">
+    <button data-s="normal" class="on">Normal</button><button data-s="degrading">Degrading</button><button data-s="fault">Fault</button><button id="pause">Pause</button>
+  </div>
+</header>
+<main>
+  <section class="kpis">
+    <div class="card k"><div class="l">Condition</div><div class="v" id="kCond">ACCEPTABLE</div></div>
+    <div class="card k"><div class="l">Predicted RUL (demo rule)</div><div class="v" id="kRul">-- days</div></div>
+    <div class="card k"><div class="l">Anomaly score</div><div class="v" id="kAn">0.0</div></div>
+    <div class="card k"><div class="l">Active alerts</div><div class="v" id="kAl">0</div></div>
+    <div class="card k"><div class="l">Last update</div><div class="v" id="kTime" style="font-size:18px">--:--:--</div></div>
+  </section>
+  <section class="grid2">
+    <div class="card"><div class="cap"><span>Vibration (mm/s)</span><b id="vV">--</b></div><canvas id="cv"></canvas></div>
+    <div class="card"><div class="cap"><span>Temperature (°C)</span><b id="vT">--</b></div><canvas id="ct"></canvas></div>
+    <div class="card"><div class="cap"><span>Speed (rpm)</span><b id="vS">--</b></div><canvas id="cs"></canvas></div>
+    <div class="card"><div class="cap"><span>Pressure (bar)</span><b id="vP">--</b></div><canvas id="cp"></canvas></div>
+  </section>
+  <section class="cols">
+    <div class="card"><h2>Predicted problems and recommended action</h2><ul id="probs"></ul>
+      <p class="note">Demo logic only: a simple rule on recent vibration stands in for the trained model.</p></div>
+    <div class="card"><h2>Alerts</h2>
+      <table class="tbl"><thead><tr><th>Time</th><th>Level</th><th>Message</th><th>Status</th></tr></thead><tbody id="alerts"></tbody></table></div>
+    <div class="card"><h2>Maintenance log</h2>
+      <table class="tbl"><thead><tr><th>Time</th><th>Component</th><th>Action</th></tr></thead><tbody id="mlog"></tbody></table></div>
+  </section>
+</main>
+<script>
+(function(){
+  var N=60, scen="normal", paused=false, tickN=0;
+  var buf={v:[],t:[],s:[],p:[]}, level="ACCEPTABLE", alerts=[], mlog=[];
+  var COL={ACCEPTABLE:"#2e7d32",CRITICAL:"#e68a00",ALARM:"#c62828"};
+  function rnd(a,b){return a+Math.random()*(b-a);}
+  function el(id){return document.getElementById(id);}
+  function pad(n){return (n<10?"0":"")+n;}
+  function now(){var d=new Date();return pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds());}
+  function target(){ // simulated signal means per scenario
+    if(scen==="normal") return {v:0.40,t:46,s:428,p:5.2};
+    if(scen==="degrading") return {v:0.95,t:55,s:424,p:5.0};
+    return {v:1.70,t:68,s:415,p:4.6};
+  }
+  function step(){
+    var g=target(), last=buf.v.length?buf.v[buf.v.length-1]:0.4;
+    var v=last+(g.v-last)*0.12+rnd(-0.05,0.05);
+    var push=function(k,x){buf[k].push(x); if(buf[k].length>N)buf[k].shift();};
+    push("v",Math.max(0.05,v)); push("t",g.t+rnd(-0.8,0.8)); push("s",g.s+rnd(-1.5,1.5)); push("p",g.p+rnd(-0.08,0.08));
+    tickN++; evaluate(); render();
+  }
+  function mean(a,n){var s=a.slice(-n),m=0;for(var i=0;i<s.length;i++)m+=s[i];return m/s.length;}
+  var rul=0, an=0;
+  function evaluate(){
+    var m=mean(buf.v,10);
+    an=Math.max(0,(m-0.40)/0.10);                       // z-score vs. normal baseline (demo)
+    rul=Math.max(0,Math.min(30,Math.round((1.12-m)/0.025))); // demo rule, not a trained model
+    var nl=(rul<=0||an>6)?"ALARM":((rul<=10||an>3)?"CRITICAL":"ACCEPTABLE");
+    if(nl!==level){
+      level=nl;
+      if(nl!=="ACCEPTABLE"){
+        alerts.unshift({t:now(),l:nl,m:nl==="ALARM"?"Vibration beyond normal range; predicted RUL "+rul+" d":"Rising vibration; predicted RUL "+rul+" d",s:"New"});
+      }
+    }
+  }
+  function draw(id,data,color,lo,hi,thr){
+    var c=el(id),r=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+    c.width=w*r;c.height=h*r;var x=c.getContext("2d");x.scale(r,r);x.clearRect(0,0,w,h);
+    var cs=getComputedStyle(document.documentElement);x.strokeStyle=cs.getPropertyValue("--line");x.lineWidth=1;
+    for(var i=1;i<4;i++){x.beginPath();x.moveTo(0,h*i/4);x.lineTo(w,h*i/4);x.stroke();}
+    function Y(v){return h-4-(v-lo)/(hi-lo)*(h-8);}
+    if(thr!=null){x.strokeStyle="#c62828";x.setLineDash([5,4]);x.beginPath();x.moveTo(0,Y(thr));x.lineTo(w,Y(thr));x.stroke();x.setLineDash([]);}
+    x.strokeStyle=color;x.lineWidth=2;x.beginPath();
+    for(var j=0;j<data.length;j++){var px=j/(N-1)*w,py=Y(data[j]);if(j===0)x.moveTo(px,py);else x.lineTo(px,py);}
+    x.stroke();
+  }
+  function render(){
+    var cond=el("kCond");cond.textContent=level;cond.style.color=COL[level];
+    el("kRul").textContent=rul+" days";el("kAn").textContent=an.toFixed(1);
+    var act=alerts.filter(function(a){return a.s==="New";}).length;el("kAl").textContent=act;
+    el("kTime").textContent=now();
+    var L=function(k){return buf[k][buf[k].length-1];};
+    el("vV").textContent=L("v").toFixed(2);el("vT").textContent=L("t").toFixed(1);el("vS").textContent=L("s").toFixed(0);el("vP").textContent=L("p").toFixed(2);
+    draw("cv",buf.v,"#1f6fb2",0,2.5,1.12);draw("ct",buf.t,"#e68a00",30,80);draw("cs",buf.s,"#2e7d32",380,460);draw("cp",buf.p,"#7b3fa0",3.5,6);
+    var pr=el("probs");pr.innerHTML="";
+    var items=level==="ACCEPTABLE"?["No abnormal condition detected."]:
+      level==="CRITICAL"?["Rising vibration trend: schedule inspection of bearings, shaft alignment and couplings.","Check temperature and pressure for related changes."]:
+      ["Vibration above the normal range: stop-and-inspect recommended.","Likely causes to check first: bearing wear, misalignment, looseness, cavitation."];
+    items.forEach(function(t){var li=document.createElement("li");li.textContent=t;pr.appendChild(li);});
+    var ab=el("alerts");ab.innerHTML="";
+    alerts.slice(0,5).forEach(function(a,i){
+      var tr=document.createElement("tr");
+      [a.t].forEach(function(t){var td=document.createElement("td");td.textContent=t;tr.appendChild(td);});
+      var tl=document.createElement("td");var pill=document.createElement("span");pill.className="pill";pill.style.background=COL[a.l];pill.textContent=a.l;tl.appendChild(pill);tr.appendChild(tl);
+      var tm=document.createElement("td");tm.textContent=a.m;tr.appendChild(tm);
+      var ts=document.createElement("td");
+      if(a.s==="New"){var b=document.createElement("button");b.className="btn";b.textContent="Acknowledge";b.onclick=function(){a.s="Acknowledged";if(!mlog.some(function(x){return x.ref===a;})){mlog.unshift({ref:a,t:now(),c:"Bearings / shaft alignment",a:"Inspection scheduled after "+a.l.toLowerCase()+" alert"});}render();};ts.appendChild(b);}
+      else ts.textContent=a.s;
+      tr.appendChild(ts);ab.appendChild(tr);
+    });
+    if(!alerts.length){var e=document.createElement("tr");var d=document.createElement("td");d.colSpan=4;d.className="note";d.textContent="No alerts.";e.appendChild(d);ab.appendChild(e);}
+    var mb=el("mlog");mb.innerHTML="";
+    mlog.slice(0,5).forEach(function(m){var tr=document.createElement("tr");[m.t,m.c,m.a].forEach(function(t){var td=document.createElement("td");td.textContent=t;tr.appendChild(td);});mb.appendChild(tr);});
+    if(!mlog.length){var e2=document.createElement("tr");var d2=document.createElement("td");d2.colSpan=3;d2.className="note";d2.textContent="No maintenance actions logged yet.";e2.appendChild(d2);mb.appendChild(e2);}
+  }
+  function setScen(s){scen=s;var bs=document.querySelectorAll("#ctl button[data-s]");for(var i=0;i<bs.length;i++)bs[i].className=bs[i].getAttribute("data-s")===s?"on":"";}
+  var bs=document.querySelectorAll("#ctl button[data-s]");
+  for(var i=0;i<bs.length;i++)bs[i].onclick=function(){setScen(this.getAttribute("data-s"));};
+  el("pause").onclick=function(){paused=!paused;this.textContent=paused?"Resume":"Pause";};
+  for(var k=0;k<N;k++)step();
+  setInterval(function(){if(!paused)step();},1000);
+  window.addEventListener("resize",render);
+  window.demo={set:setScen,step:function(n){for(var i=0;i<n;i++)step();},ack:function(){var b=document.querySelector("#alerts .btn");if(b)b.click();},pause:function(){paused=true;}};
+})();
+</script>
+</body>
+</html>

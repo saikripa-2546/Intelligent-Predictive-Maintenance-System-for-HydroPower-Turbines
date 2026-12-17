@@ -1,0 +1,5 @@
+numpy
+pandas
+scikit-learn
+# Optional, only for the planned CNN-LSTM model (build_cnn_lstm):
+# tensorflow
